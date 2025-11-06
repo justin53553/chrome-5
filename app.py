@@ -1,38 +1,45 @@
-import importlib.util
+from flask import Flask, send_from_directory, request, redirect
 import os
 import threading
 import sys
+from attached_assets.app_1762408236650 import bot, BOT_TOKEN, app as bot_app
 
-# Ruta al script original dentro del repo
-SCRIPT_PATH = os.path.join(os.path.dirname(__file__), "attached_assets", "app_1762408236650.py")
+# Configurar Flask para servir la UI de React
+app = Flask(__name__, static_folder='client/dist')
 
-if not os.path.exists(SCRIPT_PATH):
-    print(f"❌ No se encontró el archivo esperado: {SCRIPT_PATH}")
-    sys.exit(2)
+# Configurar el middleware CORS si es necesario
+@app.after_request
+def after_request(response):
+    response.headers.add('Access-Control-Allow-Origin', '*')
+    response.headers.add('Access-Control-Allow-Headers', 'Content-Type,Authorization')
+    response.headers.add('Access-Control-Allow-Methods', 'GET,PUT,POST,DELETE,OPTIONS')
+    return response
 
-spec = importlib.util.spec_from_file_location("botapp", SCRIPT_PATH)
-botapp = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(botapp)
+# Ruta para servir el archivo index.html de React
+@app.route('/', defaults={'path': ''})
+@app.route('/<path:path>')
+def serve(path):
+    if path != "" and os.path.exists(app.static_folder + '/' + path):
+        return send_from_directory(app.static_folder, path)
+    return send_from_directory(app.static_folder, 'index.html')
 
-# Mostrar info similar al main original
-try:
-    print(f"🚀 Iniciando {getattr(botapp, '__app__', 'Bot App')} {getattr(botapp, '__version__', '')}", flush=True)
-    print(f"Guild ID: {getattr(botapp, 'GUILD_ID', 'None')}", flush=True)
-    print(f"Verified Role ID: {getattr(botapp, 'VERIFIED_ROLE_ID', 'None')}", flush=True)
-    print(f"Log Channel ID: {getattr(botapp, 'LOG_CHANNEL_ID', 'None')}", flush=True)
-except Exception:
-    pass
+# Registrar blueprints del bot
+app.register_blueprint(bot_app)
 
-# Validación básica de BOT_TOKEN (igual que en el original)
-BOT_TOKEN = getattr(botapp, 'BOT_TOKEN', '')
-if not BOT_TOKEN:
-    print("❌ ERROR: BOT_TOKEN no configurado!", flush=True)
-    print("Por favor, configura las variables de entorno necesarias.", flush=True)
-    sys.exit(1)
+if __name__ == "__main__":
+    if not BOT_TOKEN:
+        print("❌ ERROR: BOT_TOKEN no configurado!", flush=True)
+        print("Por favor, configura las variables de entorno necesarias.", flush=True)
+        sys.exit(1)
 
-# Iniciar Flask en hilo demonio
-flask_thread = threading.Thread(target=botapp.run_flask, daemon=True)
-flask_thread.start()
+    # Mostrar información de inicio
+    print("🚀 Iniciando servidor...", flush=True)
+    print(f"📂 Sirviendo archivos estáticos desde: {app.static_folder}", flush=True)
 
-# Ejecutar el bot (bloqueante)
-botapp.run_bot()
+    # Iniciar el bot en un hilo separado
+    bot_thread = threading.Thread(target=bot.run, args=(BOT_TOKEN,), daemon=True)
+    bot_thread.start()
+
+    # Iniciar Flask (proceso principal)
+    port = int(os.environ.get('PORT', 5000))
+    app.run(host='0.0.0.0', port=port)
