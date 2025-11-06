@@ -1,45 +1,71 @@
-from flask import Flask, send_from_directory, request, redirect
+import importlib.util
 import os
 import threading
 import sys
-from attached_assets.app_1762408236650 import bot, BOT_TOKEN, app as bot_app
+from flask import send_from_directory
 
-# Configurar Flask para servir la UI de React
-app = Flask(__name__, static_folder='client/dist')
+# Cargar el módulo del bot desde attached_assets (mismo enfoque que antes)
+SCRIPT_PATH = os.path.join(os.path.dirname(__file__), "attached_assets", "app_1762408236650.py")
 
-# Configurar el middleware CORS si es necesario
-@app.after_request
-def after_request(response):
-    response.headers.add('Access-Control-Allow-Origin', '*')
-    response.headers.add('Access-Control-Allow-Headers', 'Content-Type,Authorization')
-    response.headers.add('Access-Control-Allow-Methods', 'GET,PUT,POST,DELETE,OPTIONS')
-    return response
+if not os.path.exists(SCRIPT_PATH):
+    print(f"❌ No se encontró el archivo esperado: {SCRIPT_PATH}")
+    sys.exit(2)
 
-# Ruta para servir el archivo index.html de React
-@app.route('/', defaults={'path': ''})
-@app.route('/<path:path>')
-def serve(path):
-    if path != "" and os.path.exists(app.static_folder + '/' + path):
-        return send_from_directory(app.static_folder, path)
-    return send_from_directory(app.static_folder, 'index.html')
+spec = importlib.util.spec_from_file_location("botapp", SCRIPT_PATH)
+botapp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(botapp)
 
-# Registrar blueprints del bot
-app.register_blueprint(bot_app)
+# Mostrar info básica
+try:
+    print(f"🚀 Iniciando {getattr(botapp, '__app__', 'Bot App')} {getattr(botapp, '__version__', '')}", flush=True)
+    print(f"Guild ID: {getattr(botapp, 'GUILD_ID', 'None')}", flush=True)
+    print(f"Verified Role ID: {getattr(botapp, 'VERIFIED_ROLE_ID', 'None')}", flush=True)
+    print(f"Log Channel ID: {getattr(botapp, 'LOG_CHANNEL_ID', 'None')}", flush=True)
+except Exception:
+    pass
 
-if __name__ == "__main__":
-    if not BOT_TOKEN:
-        print("❌ ERROR: BOT_TOKEN no configurado!", flush=True)
-        print("Por favor, configura las variables de entorno necesarias.", flush=True)
-        sys.exit(1)
+# Validación básica del token
+BOT_TOKEN = getattr(botapp, 'BOT_TOKEN', '')
+if not BOT_TOKEN:
+    print("❌ ERROR: BOT_TOKEN no configurado!", flush=True)
+    print("Por favor, configura las variables de entorno necesarias.", flush=True)
+    sys.exit(1)
 
-    # Mostrar información de inicio
-    print("🚀 Iniciando servidor...", flush=True)
-    print(f"📂 Sirviendo archivos estáticos desde: {app.static_folder}", flush=True)
+# Intentamos servir el build de React si existe: busca en client/dist/public o client/dist
+root = os.path.dirname(__file__)
+possible_paths = [
+    os.path.join(root, 'client', 'dist', 'public'),
+    os.path.join(root, 'client', 'dist'),
+    os.path.join(root, 'client', 'build'),
+]
 
-    # Iniciar el bot en un hilo separado
-    bot_thread = threading.Thread(target=bot.run, args=(BOT_TOKEN,), daemon=True)
-    bot_thread.start()
+static_folder = None
+for p in possible_paths:
+    if os.path.isdir(p):
+        static_folder = p
+        break
 
-    # Iniciar Flask (proceso principal)
-    port = int(os.environ.get('PORT', 5000))
-    app.run(host='0.0.0.0', port=port)
+if static_folder:
+    try:
+        print(f"📂 Configurando archivos estáticos desde: {static_folder}", flush=True)
+        # Ajustar la carpeta estática del Flask interno del módulo del bot
+        botapp.app.static_folder = static_folder
+
+        # Servir index.html para la SPA
+        @botapp.app.route('/', defaults={'path': ''})
+        @botapp.app.route('/<path:path>')
+        def serve_spa(path):
+            full_path = os.path.join(static_folder, path)
+            if path != '' and os.path.exists(full_path):
+                return send_from_directory(static_folder, path)
+            # Fallback a index.html
+            return send_from_directory(static_folder, 'index.html')
+    except Exception as e:
+        print(f"⚠️  No se pudo configurar la entrega de estáticos: {e}", flush=True)
+
+# Iniciar Flask en hilo demonio (usa la función proporcionada en el módulo)
+flask_thread = threading.Thread(target=botapp.run_flask, daemon=True)
+flask_thread.start()
+
+# Ejecutar el bot (bloqueante) usando la función existente
+botapp.run_bot()
